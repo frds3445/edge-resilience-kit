@@ -14,6 +14,7 @@ export const DEFAULT_STRICT_CSP = [
   "base-uri 'self'",
   "form-action 'self'",
   "object-src 'none'",
+  "upgrade-insecure-requests",
 ].join("; ");
 
 export const BASE_EDGE_SECURITY_HEADERS: Record<string, string> = {
@@ -23,6 +24,7 @@ export const BASE_EDGE_SECURITY_HEADERS: Record<string, string> = {
   "Referrer-Policy": "strict-origin-when-cross-origin",
   "Permissions-Policy": "accelerometer=(), camera=(), geolocation=(), microphone=(), payment=(), usb=()",
   "Cross-Origin-Opener-Policy": "same-origin",
+  "Cross-Origin-Resource-Policy": "same-origin",
   "X-XSS-Protection": "0",
 };
 

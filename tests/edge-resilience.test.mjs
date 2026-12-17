@@ -4,8 +4,10 @@ import {
   EdgeFailoverStore,
   ProtoWireWriter,
   applyEdgeSecurityHeaders,
+  decodeBase64Url,
   decodeUtf8Field,
   decodeWireFields,
+  encodeBase64Url,
   generateSaltHex,
   hashPasswordPbkdf2,
   sanitizeForwardedHeaders,
@@ -146,5 +148,43 @@ test("OWASP edge header hardener strips proxy spoofing and adds security headers
   );
   assert.equal(secured.headers.get("Server"), null);
   assert.equal(secured.headers.get("X-Frame-Options"), "DENY");
+  assert.equal(secured.headers.get("Cross-Origin-Resource-Policy"), "same-origin");
   assert.match(secured.headers.get("Content-Security-Policy") ?? "", /frame-ancestors 'none'/);
+  assert.match(secured.headers.get("Content-Security-Policy") ?? "", /upgrade-insecure-requests/);
+});
+
+test("RFC 8725 rejects non-HS256 headers, premature nbf claims, and malformed hex hashes", async () => {
+  const strongSecret = "edge-resilience-unit-test-secret-key-2026-32ch";
+  const nowSec = Math.floor(Date.now() / 1000);
+  const forgedHeader = encodeBase64Url(new TextEncoder().encode(JSON.stringify({ alg: "none", typ: "JWT" })));
+  const token = await signEdgeJwt({
+    claims: { sub: "u1", role: "admin", nbf: nowSec + 300 },
+    secret: strongSecret,
+    ttlSeconds: 600,
+  });
+  const [, payloadPart, sigPart] = token.split(".");
+  assert.equal(
+    await verifyEdgeJwt({ token: `${forgedHeader}.${payloadPart}.${sigPart}`, secret: strongSecret, nowEpochSec: nowSec }),
+    null,
+  );
+  assert.equal(
+    await verifyEdgeJwt({ token, secret: strongSecret, nowEpochSec: nowSec }),
+    null,
+  );
+  assert.equal(
+    await verifyPasswordPbkdf2({ password: "x", saltHex: "zz00", expectedHashHex: "0000" }),
+    false,
+  );
+});
+
+test("ProtoWire handles unpadded Base64URL and rejects field 0 and 6-byte varints", () => {
+  const bytes = Uint8Array.from([1, 2, 3, 4]);
+  const b64url = encodeBase64Url(bytes);
+  assert.deepEqual(decodeBase64Url(b64url), bytes);
+  assert.throws(() => decodeBase64Url("abcde"), /Invalid Base64URL/);
+  assert.throws(() => decodeWireFields(Uint8Array.from([0x00, 0x01])), /field number 0/);
+  assert.throws(
+    () => decodeWireFields(Uint8Array.from([0x08, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01])),
+    /32-bit wire ceiling/,
+  );
 });

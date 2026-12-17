@@ -33,8 +33,15 @@ export function encodeBase64Url(bytes: Uint8Array): string {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
+const MAX_VARINT_SHIFT = 35;
+
 export function decodeBase64Url(input: string): Uint8Array {
-  const padded = input.replace(/-/g, "+").replace(/_/g, "/");
+  const normalized = input.replace(/-/g, "+").replace(/_/g, "/");
+  const mod = normalized.length % 4;
+  if (mod === 1) {
+    throw new Error("Invalid Base64URL character length.");
+  }
+  const padded = mod === 0 ? normalized : normalized + "=".repeat(4 - mod);
   const binary = atob(padded);
   const out = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) {
@@ -93,11 +100,14 @@ function readVarintAt(
   let offset = startOffset;
 
   while (offset < buffer.length) {
+    if (shift >= MAX_VARINT_SHIFT) {
+      throw new RangeError("Varint encoding exceeds 32-bit wire ceiling.");
+    }
     const byte = buffer[offset];
     offset += 1;
-    result |= (byte & 0x7f) << shift;
+    result = (result + (byte & 0x7f) * 2 ** shift) >>> 0;
     if ((byte & 0x80) === 0) {
-      return { value: result >>> 0, nextOffset: offset };
+      return { value: result, nextOffset: offset };
     }
     shift += 7;
   }
@@ -110,6 +120,9 @@ function readNextWireField(
 ): { field: DecodedWireField; nextOffset: number } {
   const tag = readVarintAt(buffer, offset);
   const fieldNumber = tag.value >>> 3;
+  if (fieldNumber === 0) {
+    throw new Error("Protocol Buffer wire field number 0 is reserved.");
+  }
   const wireType = tag.value & 0x07;
 
   if (wireType === 0) {
